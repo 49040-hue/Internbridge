@@ -898,6 +898,77 @@ async function removePartner(idx) {
   initCriteria();
 }
 
+async function initCompletions() {
+  try {
+    const completions = (await api.getCompletedApplications()).slice().sort((a, b) =>
+      new Date(b.completedAt || 0) - new Date(a.completedAt || 0) || Number(b.id) - Number(a.id));
+    const page = document.getElementById('page-completions');
+    page.innerHTML = `
+      <div class="page-header"><div>
+        <div class="page-title">Internship Completions</div>
+        <div class="page-subtitle">Review company evaluations and verified internship completions</div>
+      </div></div>
+      <div class="form-group"><label for="completion-search">Search student, company, or internship</label>
+        <input id="completion-search" type="search" placeholder="Search..." style="width:100%;box-sizing:border-box" />
+      </div>
+      <div id="completion-list"></div>`;
+    const render = () => {
+      const query = document.getElementById('completion-search').value.trim().toLowerCase();
+      const rows = completions.filter(item => {
+        const searchable = `${item.studentDetails?.name || item.studentName || ''} ${item.companyDetails?.name || item.company || ''} ${item.internshipDetails?.title || item.internshipTitle || ''}`.toLowerCase();
+        return searchable.includes(query);
+      });
+      document.getElementById('completion-list').innerHTML = rows.length ? rows.map(item => `
+        <div class="card" style="margin-bottom:12px">
+          <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start">
+            <div>
+              <div class="card-title">${item.studentDetails?.name || item.studentName} — ${item.internshipDetails?.title || item.internshipTitle}</div>
+              <div class="text-muted">${item.companyDetails?.name || item.company}</div>
+            </div>
+            ${badge(item.status)}
+          </div>
+          <div class="meta" style="margin-top:8px">
+            <span>📅 ${item.startDate || '—'} to ${item.endDate || '—'}</span>
+            <span>⏱ ${item.hoursCompleted ?? '—'} hours</span>
+            <span>⭐ ${item.performanceRating ?? '—'} / 5</span>
+            <span>Recommended: ${item.recommendIntern ? 'Yes' : 'No'}</span>
+          </div>
+          ${item.supervisorFeedback ? `<p style="font-size:13px;margin:8px 0">${item.supervisorFeedback}</p>` : ''}
+          ${item.completionNote ? `<div class="alert alert-warning">${item.completionNote}</div>` : ''}
+          ${item.status === 'company_completed' ? `<div style="display:flex;gap:8px;margin-top:10px">
+            <button class="btn btn-success btn-sm" onclick="reviewCompletion(${item.id},'verify')">Verify</button>
+            <button class="btn btn-outline btn-sm" onclick="openCompletionQueryModal(${item.id})">Query</button>
+          </div>` : ''}
+        </div>`).join('') : '<div class="empty-state card"><p>No matching completions.</p></div>';
+    };
+    document.getElementById('completion-search').addEventListener('input', render);
+    render();
+  } catch (e) { showPageError(document.getElementById('page-completions'), e.message); }
+}
+
+async function reviewCompletion(id, action, note = '') {
+  try {
+    await api.verifyApplicationCompletion(id, action, note);
+    closeModal();
+    showToast(action === 'verify' ? 'Internship completion verified.' : 'Completion query sent to the company.', 'success');
+    await initCompletions();
+    updateSidebarBadges();
+  } catch (e) { showToast(e.message, 'error'); }
+}
+
+function openCompletionQueryModal(id) {
+  openModal(`
+    <h3>Query Completion Evaluation</h3>
+    <div class="form-group"><label for="completion-query-note">Note to company *</label><textarea id="completion-query-note" maxlength="2000" placeholder="Explain what needs to be corrected or clarified."></textarea></div>
+    <div class="modal-actions"><button type="button" class="btn btn-outline" id="completion-query-cancel">Cancel</button><button type="button" class="btn btn-warning" id="completion-query-submit">Send Query</button></div>`);
+  document.getElementById('completion-query-cancel').addEventListener('click', closeModal);
+  document.getElementById('completion-query-submit').addEventListener('click', () => {
+    const note = document.getElementById('completion-query-note').value.trim();
+    if (!note) return showToast('Please enter a note for the company.', 'error');
+    reviewCompletion(id, 'query', note);
+  });
+}
+
     // ── MONITOR POSTS ─────────────────────────────────────────────────
          async function initMonitorPosts() {
          try {
@@ -925,7 +996,15 @@ async function removePartner(idx) {
 // ── REPORTS ───────────────────────────────────────────────────────
 async function initReports() {
   try {
-    const [stats, internships] = await Promise.all([api.getAdminStats(), api.getAllInternshipsForAdmin()]);
+    const [stats, internships, completions] = await Promise.all([
+      api.getAdminStats(),
+      api.getAllInternshipsForAdmin(),
+      api.getCompletedApplications(),
+    ]);
+    const verifiedCompletions = completions.filter(item => item.status === 'completed');
+    const averageRating = verifiedCompletions.length
+      ? (verifiedCompletions.reduce((total, item) => total + Number(item.performanceRating || 0), 0) / verifiedCompletions.length).toFixed(1)
+      : '—';
     const cityMap = {};
     internships.forEach(i=>{ cityMap[i.city]=(cityMap[i.city]||0)+1; });
     document.getElementById('page-reports').innerHTML = `
@@ -935,6 +1014,8 @@ async function initReports() {
         <div class="stat-card gold"><div class="stat-num">${stats.verifiedStudents ?? 0}</div><div class="stat-label">Verified Students</div></div>
         <div class="stat-card green"><div class="stat-num">${stats.verifiedCompanies ?? 0}</div><div class="stat-label">Verified Companies</div></div>
         <div class="stat-card purple"><div class="stat-num">${stats.sysadminApproved ?? 0}</div><div class="stat-label">Riphah Approved Posts</div></div>
+        <div class="stat-card green"><div class="stat-num">${verifiedCompletions.length}</div><div class="stat-label">Completed Internships</div></div>
+        <div class="stat-card gold"><div class="stat-num">${averageRating}</div><div class="stat-label">Average Completion Rating</div></div>
       </div>
       <div class="card">
         <div class="card-title">City Distribution</div>
