@@ -4,6 +4,19 @@ const db = require('../config/db');
 const { authMiddleware } = require('../middleware/auth');
 // free-time is now stored in MySQL table `student_free_time`
 
+async function canAccessUploadedFile(file, user) {
+  if (file.ownerId === user.id || ['university', 'sysadmin'].includes(user.role)) return true;
+  if (user.role !== 'company') return false;
+  const [rows] = await db.execute(
+    `SELECT 1 FROM users
+     WHERE id = ? AND role = 'student' AND (transcriptFileId = ? OR cvFileId = ?)
+       AND EXISTS (SELECT 1 FROM applications WHERE studentId = ? AND companyId = ? LIMIT 1)
+     LIMIT 1`,
+    [file.ownerId, file.id, file.id, file.ownerId, user.id]
+  );
+  return rows.length > 0;
+}
+
 // GET /api/profile
 // Authenticated users can read profile using path parameters and any query filters supported by this endpoint; it returns the requested data or a not-found/error response. Keeping this read in the router applies its access and record-scoping rules consistently.
 router.get('/', authMiddleware, async (req, res) => {
@@ -60,7 +73,7 @@ router.put('/', authMiddleware, async (req, res) => {
     const [rows] = await db.execute('SELECT * FROM users WHERE id = ? LIMIT 1', [req.user.id]);
     const user = rows[0];
     if (!user) return res.status(404).json({ error: 'User not found.' });
-    const fields = ['name','skills','city','description','electiveCourse','program','transcriptFileId','cvFileId','transcriptDoc','enrollmentDoc'];
+    const fields = ['name','skills','city','description','electiveCourse','program','transcriptFileId','cvFileId','transcriptDoc','cvDoc','enrollmentDoc'];
     const updates = {};
     fields.forEach(k => { if (req.body[k] !== undefined) updates[k] = req.body[k]; });
     if (Object.keys(updates).length) {
@@ -140,8 +153,7 @@ router.get('/file/:id', authMiddleware, async (req, res) => {
     const file = rows[0];
     if (!file) return res.status(404).json({ error: 'File not found.' });
     if (!file.base64) return res.status(404).json({ error: 'File data missing.' });
-    // Only allow owner or university/sysadmin roles to access the file
-    if (file.ownerId !== req.user.id && !['university', 'sysadmin'].includes(req.user.role)) {
+    if (!await canAccessUploadedFile(file, req.user)) {
       return res.status(403).json({ error: 'You do not have permission to access this file.' });
     }
     res.json(file);
@@ -159,8 +171,7 @@ router.get('/file/:id/download', authMiddleware, async (req, res) => {
     const file = rows[0];
     if (!file) return res.status(404).json({ error: 'File not found.' });
     if (!file.base64) return res.status(404).json({ error: 'File data missing.' });
-    // Only allow owner or university/sysadmin roles to download the file
-    if (file.ownerId !== req.user.id && !['university', 'sysadmin'].includes(req.user.role)) {
+    if (!await canAccessUploadedFile(file, req.user)) {
       return res.status(403).json({ error: 'You do not have permission to access this file.' });
     }
     // Normalize base64 (strip data:...;base64, prefix if present)
