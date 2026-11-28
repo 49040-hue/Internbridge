@@ -244,8 +244,12 @@ router.post('/:id/complete', authMiddleware, requireRole('company'), async (req,
       return res.status(400).json({ error: 'Only ongoing, university-approved internships can be marked completed.' });
     }
     const today = new Date().toISOString().slice(0, 10);
-    if (process.env.ALLOW_EARLY_COMPLETION !== 'true' && application.endDate && today < String(application.endDate).slice(0, 10)) {
-      return res.status(400).json({ error: `This internship cannot be completed before ${String(application.endDate).slice(0, 10)}.` });
+    if (process.env.ALLOW_EARLY_COMPLETION !== 'true' && (!application.endDate || today < String(application.endDate).slice(0, 10))) {
+      return res.status(400).json({
+        error: application.endDate
+          ? `This internship cannot be completed before ${String(application.endDate).slice(0, 10)}.`
+          : 'This internship has no scheduled end date.',
+      });
     }
     const completedAt = new Date().toISOString();
     await db.execute(
@@ -313,7 +317,7 @@ router.patch('/:id/terminate', authMiddleware, requireRole('company'), async (re
     const application = rows[0];
     if (!application) return res.status(404).json({ error: 'Application not found for this company.' });
     if (application.status !== 'sysadmin_approved') return res.status(400).json({ error: 'Only ongoing internships can be ended early.' });
-    await db.execute("UPDATE applications SET status = 'terminated', completionNote = ?, completedAt = ? WHERE id = ?", [reason, new Date().toISOString(), application.id]);
+    await db.execute("UPDATE applications SET status = 'terminated', completionNote = ? WHERE id = ?", [reason, application.id]);
     const { createNotification } = require('./notifications');
     await createNotification(application.studentId, 'Internship Ended Early', `${application.company} ended your internship ${application.internshipTitle} early: ${reason}`, 'warning');
     const [reviewers] = await db.execute("SELECT id FROM users WHERE role IN ('university', 'sysadmin')");
@@ -339,7 +343,7 @@ router.patch('/:id/withdraw', authMiddleware, requireRole('student'), async (req
     if (!['student_confirmed', 'sysadmin_approved'].includes(application.status)) {
       return res.status(400).json({ error: 'Only confirmed or approved internships can be withdrawn.' });
     }
-    await db.execute("UPDATE applications SET status = 'withdrawn', completionNote = ?, completedAt = ? WHERE id = ?", [reason, new Date().toISOString(), application.id]);
+    await db.execute("UPDATE applications SET status = 'withdrawn', completionNote = ? WHERE id = ?", [reason, application.id]);
     const { createNotification } = require('./notifications');
     await createNotification(application.companyId, 'Internship Withdrawn', `${application.studentName} withdrew from ${application.internshipTitle}: ${reason}`, 'warning');
     const [reviewers] = await db.execute("SELECT id FROM users WHERE role IN ('university', 'sysadmin')");
