@@ -272,13 +272,13 @@ async function initApplicants() {
       </div></div>
       ${!apps.length ? `<div class="empty-state card"><div class="icon">📋</div><p>No applications yet.</p></div>` :
       `<div class="card">
-        <div class="form-row" style="align-items:end">
-          <div class="form-group"><label for="applicant-search">Search student</label><input id="applicant-search" type="search" placeholder="Name or email..." /></div>
-          <div class="form-group"><label for="applicant-status-filter">Status</label><select id="applicant-status-filter"><option value="">All statuses</option>${statuses.map(status => `<option value="${status}">${status.replace(/_/g, ' ')}</option>`).join('')}</select></div>
-          <div class="form-group"><label for="applicant-internship-filter">Internship</label><select id="applicant-internship-filter"><option value="">All internships</option>${internships.map(title => `<option value="${title}">${title}</option>`).join('')}</select></div>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin-bottom:12px">
+          <div class="form-group" style="flex:1 1 220px;margin:0"><label for="applicant-search">Search student</label><input id="applicant-search" type="search" placeholder="Name or email..." style="height:40px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font:inherit;width:100%;box-sizing:border-box" /></div>
+          <div class="form-group" style="flex:1 1 220px;margin:0"><label for="applicant-status-filter">Status</label><select id="applicant-status-filter" style="height:40px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font:inherit;width:100%;box-sizing:border-box"><option value="">All statuses</option>${statuses.map(status => `<option value="${status}">${status.replace(/_/g, ' ')}</option>`).join('')}</select></div>
+          <div class="form-group" style="flex:1 1 220px;margin:0"><label for="applicant-internship-filter">Internship</label><select id="applicant-internship-filter" style="height:40px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font:inherit;width:100%;box-sizing:border-box"><option value="">All internships</option>${internships.map(title => `<option value="${title}">${title}</option>`).join('')}</select></div>
         </div>
         <div class="table-wrap"><table>
-        <thead><tr><th>Student</th><th>University</th><th>CGPA</th><th>Skills</th><th>Position</th><th>Applied</th><th>Status</th><th>Actions</th></tr></thead>
+        <thead><tr><th>Student</th><th>University</th><th>CGPA</th><th>Skills</th><th>Position</th><th>Applied</th><th>End Date</th><th>Status</th><th>Actions</th></tr></thead>
         <tbody id="company-applicants-rows"></tbody>
       </table></div></div>`}`;
     if (!apps.length) return;
@@ -322,17 +322,21 @@ async function initApplicants() {
               <td style="font-size:11px;color:var(--muted)">${studentSkills||'—'}</td>
               <td>${a.internshipTitle}</td>
               <td>${a.appliedAt ? new Date(a.appliedAt).toLocaleDateString() : '—'}</td>
-              <td>${badge(a.status)}</td>
+              <td>${a.endDate ? new Date(a.endDate).toLocaleDateString() : '—'}</td>
+              <td>${a.status === 'sysadmin_approved' ? 'Ongoing' : a.status === 'completed' ? 'Completed' : badge(a.status)}</td>
               <td><div class="td-actions">
                 ${a.status==='pending'?`
                   <button class="btn btn-success" onclick="openReviewModal(${a.id},'company_accepted')">Accept</button>
                   <button class="btn btn-danger" onclick="openReviewModal(${a.id},'company_rejected')">Reject</button>`:''}
+                ${a.status === 'sysadmin_approved' ? `
+                  <button class="btn btn-success btn-sm" onclick="openCompletionModal(${a.id})">Mark as Completed</button>
+                  <button class="btn btn-danger btn-sm" onclick="openTerminateModal(${a.id})">End Early</button>` : ''}
                 ${isActiveIntern(a.status)?
                   `<button class="btn btn-warning btn-sm" onclick="navigateTo('file-complaint');window._complaintApp=${a.id}">File Complaint</button>`:''}
                 ${a.status==='company_accepted'||a.status==='company_rejected'?'<span style="font-size:12px;color:var(--muted)">Decision sent</span>':''}
               </div></td>
             </tr>`;
-          }).join('') : '<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:24px">No applications match these filters.</td></tr>';
+          }).join('') : '<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:24px">No applications match these filters.</td></tr>';
     };
     ['applicant-search', 'applicant-status-filter', 'applicant-internship-filter'].forEach(id => {
       document.getElementById(id).addEventListener('input', renderRows);
@@ -360,6 +364,50 @@ function openReviewModal(id, status) {
   modalContent.querySelector('.btn-outline').addEventListener('click', closeModal);
   modalContent.querySelector(isRejecting ? '.btn-danger' : '.btn-success').addEventListener('click', () => {
     reviewApplication(id, status, modalContent.querySelector('#review-msg').value);
+  });
+}
+
+function openCompletionModal(id) {
+  openModal(`
+    <h3>Internship Completion Evaluation</h3>
+    <div class="form-row">
+      <div class="form-group"><label for="completion-hours">Hours completed *</label><input id="completion-hours" type="number" min="0" step="1" /></div>
+      <div class="form-group"><label for="completion-rating">Performance rating (1–5) *</label><select id="completion-rating"><option value="">Select rating</option><option value="5">5 — Excellent</option><option value="4">4 — Very good</option><option value="3">3 — Good</option><option value="2">2 — Needs improvement</option><option value="1">1 — Unsatisfactory</option></select></div>
+    </div>
+    <div class="form-group"><label for="completion-feedback">Supervisor feedback *</label><textarea id="completion-feedback" maxlength="4000" placeholder="Summarize the intern's performance and work."></textarea></div>
+    <div class="form-group"><label><input id="completion-recommend" type="checkbox" /> Recommend this intern for future employment</label></div>
+    <div class="modal-actions"><button type="button" class="btn btn-outline" id="completion-cancel">Cancel</button><button type="button" class="btn btn-success" id="completion-submit">Submit Evaluation</button></div>`);
+  document.getElementById('completion-cancel').addEventListener('click', closeModal);
+  document.getElementById('completion-submit').addEventListener('click', async () => {
+    try {
+      await api.completeApplication(id, {
+        hoursCompleted: Number(document.getElementById('completion-hours').value),
+        performanceRating: Number(document.getElementById('completion-rating').value),
+        supervisorFeedback: document.getElementById('completion-feedback').value.trim(),
+        recommendIntern: document.getElementById('completion-recommend').checked,
+      });
+      closeModal();
+      showToast('Completion evaluation submitted for university verification.', 'success');
+      initApplicants();
+    } catch (e) { showToast(e.message, 'error'); }
+  });
+}
+
+function openTerminateModal(id) {
+  openModal(`
+    <h3>End Internship Early</h3>
+    <div class="form-group"><label for="termination-reason">Reason *</label><textarea id="termination-reason" maxlength="1000" placeholder="Explain why this internship is ending early."></textarea></div>
+    <div class="modal-actions"><button type="button" class="btn btn-outline" id="termination-cancel">Cancel</button><button type="button" class="btn btn-danger" id="termination-submit">End Internship</button></div>`);
+  document.getElementById('termination-cancel').addEventListener('click', closeModal);
+  document.getElementById('termination-submit').addEventListener('click', async () => {
+    try {
+      const reason = document.getElementById('termination-reason').value.trim();
+      if (!reason) return showToast('Please provide a reason.', 'error');
+      await api.terminateApplication(id, reason);
+      closeModal();
+      showToast('Internship ended early.', 'success');
+      initApplicants();
+    } catch (e) { showToast(e.message, 'error'); }
   });
 }
 
