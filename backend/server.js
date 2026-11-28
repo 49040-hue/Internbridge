@@ -43,6 +43,27 @@ async function ensureStartupSchema() {
     }
   }
 
+  const applicationColumns = [
+    ['startDate', 'VARCHAR(32) NULL'],
+    ['endDate', 'VARCHAR(32) NULL'],
+    ['hoursCompleted', 'INT NULL'],
+    ['performanceRating', 'INT NULL'],
+    ['supervisorFeedback', 'TEXT NULL'],
+    ['recommendIntern', 'TINYINT(1) NULL'],
+    ['completedAt', 'VARCHAR(64) NULL'],
+    ['completionVerifiedAt', 'VARCHAR(64) NULL'],
+    ['completionVerifiedBy', 'INT UNSIGNED NULL'],
+    ['completionNote', 'TEXT NULL'],
+  ];
+
+  for (const [column, definition] of applicationColumns) {
+    try {
+      await ensureColumn('applications', column, definition);
+    } catch (err) {
+      console.error(`❌ Error checking applications.${column} column:`, err);
+    }
+  }
+
   try {
     await db.execute(`CREATE TABLE IF NOT EXISTS uploadedFiles (
       id INT UNSIGNED NOT NULL AUTO_INCREMENT,
