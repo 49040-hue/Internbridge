@@ -600,6 +600,57 @@ const api = {
     return await res.json();
   },
 
+  completeApplication: async (id, evaluation) => {
+    const tok = await _getLatestToken();
+    const res = await fetch(`/api/applications/${encodeURIComponent(id)}/complete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(tok ? { 'Authorization': 'Bearer ' + tok } : {}) },
+      body: JSON.stringify(evaluation),
+    });
+    if (!res.ok) { const body = await res.json().catch(() => ({})); throw new Error(body.error || 'Failed to submit completion.'); }
+    return await res.json();
+  },
+
+  verifyApplicationCompletion: async (id, action, note = '') => {
+    const tok = await _getLatestToken();
+    const res = await fetch(`/api/applications/${encodeURIComponent(id)}/verify-completion`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...(tok ? { 'Authorization': 'Bearer ' + tok } : {}) },
+      body: JSON.stringify({ action, note }),
+    });
+    if (!res.ok) { const body = await res.json().catch(() => ({})); throw new Error(body.error || 'Failed to update completion.'); }
+    return await res.json();
+  },
+
+  terminateApplication: async (id, reason) => {
+    const tok = await _getLatestToken();
+    const res = await fetch(`/api/applications/${encodeURIComponent(id)}/terminate`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...(tok ? { 'Authorization': 'Bearer ' + tok } : {}) },
+      body: JSON.stringify({ reason }),
+    });
+    if (!res.ok) { const body = await res.json().catch(() => ({})); throw new Error(body.error || 'Failed to end internship.'); }
+    return await res.json();
+  },
+
+  withdrawApplication: async (id, reason) => {
+    const tok = await _getLatestToken();
+    const res = await fetch(`/api/applications/${encodeURIComponent(id)}/withdraw`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...(tok ? { 'Authorization': 'Bearer ' + tok } : {}) },
+      body: JSON.stringify({ reason }),
+    });
+    if (!res.ok) { const body = await res.json().catch(() => ({})); throw new Error(body.error || 'Failed to withdraw.'); }
+    return await res.json();
+  },
+
+  getCompletedApplications: async () => {
+    const tok = await _getLatestToken();
+    const res = await fetch('/api/applications/completed', { headers: tok ? { 'Authorization': 'Bearer ' + tok } : {} });
+    if (!res.ok) { const body = await res.json().catch(() => ({})); throw new Error(body.error || 'Failed to fetch completions.'); }
+    return await res.json();
+  },
+
   universityApproveApplication: async (id) => {
     const tok = await _getLatestToken();
     const res = await fetch('/api/applications/' + id + '/sysadmin-approve', { method: 'PATCH', headers: tok ? { 'Authorization': 'Bearer ' + tok } : {} });
