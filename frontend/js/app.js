@@ -43,6 +43,87 @@ function switchTab(btn, tabId) {
   document.getElementById(tabId).classList.add('active');
 }
 
+async function viewFile(fileId) {
+  try {
+    const tok = authToken || localStorage.getItem('ib_token');
+    const headers = {};
+    if (tok) headers['Authorization'] = 'Bearer ' + tok;
+    const res = await fetch('/api/profile/file/' + fileId, { headers });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.error || 'Could not load file.');
+    }
+    const data = await res.json();
+    if (!data.base64) throw new Error('File not available.');
+
+    let src = data.base64;
+    if (!src.startsWith('data:')) {
+      src = `data:${data.fileType || 'application/octet-stream'};base64,${src}`;
+    }
+    openDocumentPreview(src, data.fileName || 'Document');
+  } catch (e) {
+    showToast('Error loading file: ' + e.message, 'error');
+  }
+}
+
+function openBase64(encoded, fileName) {
+  try {
+    if (!encoded) return showToast('File not available.', 'error');
+    let src = encoded;
+    if (typeof src === 'string') {
+      try { src = decodeURIComponent(src); } catch (e) {}
+      const fileRoute = src.match(/\/api\/profile\/file\/(\d+)(?:\/[^/?#]+)?(?:[?#]|$)/);
+      if (fileRoute) return viewFile(Number(fileRoute[1]));
+      if (!/^(data:|https?:\/\/|\/|blob:)/i.test(src)) src = 'data:application/pdf;base64,' + src;
+    }
+    openDocumentPreview(src, fileName || 'Document');
+  } catch (e) {
+    showToast('Cannot open file: ' + (e.message || ''), 'error');
+  }
+}
+
+function openDocumentPreview(src, title) {
+  const overlay = document.createElement('div');
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-label', title || 'Document preview');
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:1100;background:rgba(17,24,39,.72);display:flex;align-items:center;justify-content:center;padding:20px';
+
+  const panel = document.createElement('div');
+  panel.style.cssText = 'display:flex;flex-direction:column;width:min(1100px,100%);height:min(90vh,900px);background:var(--card,#fff);border-radius:12px;box-shadow:0 20px 60px rgba(0,0,0,.3);overflow:hidden';
+
+  const header = document.createElement('div');
+  header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px;border-bottom:1px solid var(--border,#ddd)';
+  const heading = document.createElement('strong');
+  heading.textContent = title || 'Document preview';
+  const closeButton = document.createElement('button');
+  closeButton.type = 'button';
+  closeButton.className = 'btn btn-outline btn-sm';
+  closeButton.textContent = 'Close';
+  closeButton.setAttribute('aria-label', 'Close document preview');
+  closeButton.onclick = () => overlay.remove();
+  header.append(heading, closeButton);
+
+  const content = document.createElement('div');
+  content.style.cssText = 'display:flex;align-items:center;justify-content:center;flex:1;min-height:0;background:#f3f4f6';
+  const isImage = /^data:image\//i.test(src) || /\.(png|jpe?g|gif|webp)(?:[?#]|$)/i.test(src);
+  const viewer = document.createElement(isImage ? 'img' : 'iframe');
+  viewer.src = src;
+  viewer.style.cssText = isImage
+    ? 'display:block;max-width:100%;max-height:100%;object-fit:contain'
+    : 'width:100%;height:100%;border:0;background:#fff';
+  if (isImage) viewer.alt = title || 'Document preview';
+  else viewer.title = title || 'Document preview';
+  content.appendChild(viewer);
+  panel.append(header, content);
+  overlay.appendChild(panel);
+  overlay.addEventListener('click', event => {
+    if (event.target === overlay) overlay.remove();
+  });
+  document.body.appendChild(overlay);
+  closeButton.focus();
+}
+
 // ── SIDEBAR CONFIG ────────────────────────────────────────────
 const sidebarConfig = {
   student: [
