@@ -132,23 +132,19 @@ router.get('/pending-approval', authMiddleware, requireRole('sysadmin'), async (
 // University reviewers and system administrators can read all using path parameters and any query filters supported by this endpoint; it returns the requested data or a not-found/error response. Keeping this read in the router applies its access and record-scoping rules consistently.
 router.get('/all', authMiddleware, requireRole('university', 'sysadmin'), async (req, res) => {
   try {
-    const [rows] = await db.execute('SELECT * FROM internships');
-    const internshipIds = rows.map(i => i.id);
-    const [countRows] = internshipIds.length
-      ? await db.execute(`SELECT internshipId, COUNT(*) AS c FROM applications WHERE internshipId IN (${internshipIds.map(() => '?').join(',')}) GROUP BY internshipId`, internshipIds)
-      : [[]];
+    const [rows] = await db.execute('SELECT * FROM internships ORDER BY id DESC');
+    const [countRows] = await db.execute('SELECT internshipId, COUNT(*) AS c FROM applications GROUP BY internshipId');
     const countsByInternshipId = new Map(countRows.map(row => [row.internshipId, row.c]));
     const companyIds = [...new Set(rows.map(i => i.companyId).filter(Boolean))];
     const [companies] = companyIds.length
       ? await db.execute(`SELECT id, pasha, pseb, secp, cmmi, operational FROM users WHERE id IN (${companyIds.map(() => '?').join(',')})`, companyIds)
       : [[]];
     const companiesById = new Map(companies.map(c => [c.id, c]));
-    const result = [];
-    for (const i of rows) {
-      const applicantsCount = countsByInternshipId.get(i.id) || 0;
-      const criteriaIssues = await checkInternship(i, companiesById);
-      result.push({ ...i, applicantsCount, criteriaIssues });
-    }
+    const result = await Promise.all(rows.map(async i => ({
+      ...i,
+      applicantsCount: countsByInternshipId.get(i.id) || 0,
+      criteriaIssues: await checkInternship(i, companiesById),
+    })));
     res.json(result);
   } catch (err) {
     console.error('All internships error:', err);
