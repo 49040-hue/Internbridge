@@ -78,6 +78,15 @@ async function initStudentDashboard() {
   } catch(e) { showPageError(document.getElementById('page-dashboard'), e.message); }
 }
 
+function sortInternshipsByMatchAndNewest(internships) {
+  return internships.sort((a, b) => {
+    const aMatch = a.matchScore !== null && a.matchScore >= 50 ? 1 : 0;
+    const bMatch = b.matchScore !== null && b.matchScore >= 50 ? 1 : 0;
+    if (aMatch !== bMatch) return bMatch - aMatch;
+    return Number(b.id) - Number(a.id);
+  });
+}
+
 async function initSearchPage() {
   try {
     let [internships, profile] = await Promise.all([api.getInternships({}, authToken), api.getProfile(authToken)]);
@@ -103,17 +112,10 @@ async function initSearchPage() {
     }
 
     const enriched = (internships || []).map(i => ({ ...i, matchScore: matchScore(i, freeTime) }));
-    // STEP 3 — Sort: score >= 50 first, then the rest; within groups sort by score desc
-    enriched.sort((a, b) => {
-      const aMatch = (a.matchScore !== null && a.matchScore >= 50) ? 1 : 0;
-      const bMatch = (b.matchScore !== null && b.matchScore >= 50) ? 1 : 0;
-      if (aMatch !== bMatch) return bMatch - aMatch;
-      const as = a.matchScore == null ? -1 : a.matchScore;
-      const bs = b.matchScore == null ? -1 : b.matchScore;
-      return bs - as;
-    });
-    window._allInternships = enriched;
-    renderSearchPage(enriched, profile);
+    // Keep strong matches first; show newest internships first within each group.
+    const sortedInternships = sortInternshipsByMatchAndNewest(enriched);
+    window._allInternships = sortedInternships;
+    renderSearchPage(sortedInternships, profile);
   } catch(e) { showPageError(document.getElementById('page-search'), e.message); }
 }
 
@@ -190,7 +192,11 @@ async function applyForInternship(id) {
     await api.apply(id, authToken);
     showToast('Application submitted successfully!', 'success');
     // refresh only approved internships for students
-    window._allInternships = (await api.getInternships({}, authToken) || []).filter(i => _isCompanyApproved(i));
+    const previousScores = new Map((window._allInternships || []).map(i => [String(i.id), i.matchScore]));
+    const refreshedInternships = (await api.getInternships({}, authToken) || [])
+      .filter(i => _isCompanyApproved(i))
+      .map(i => ({ ...i, matchScore: previousScores.get(String(i.id)) ?? null }));
+    window._allInternships = sortInternshipsByMatchAndNewest(refreshedInternships);
     filterInternships();
   } catch(e) { showToast(e.message, 'error'); }
 }
