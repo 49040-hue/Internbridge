@@ -259,64 +259,127 @@ function renderTimeSlots() {
 
 async function initApplicants() {
   try {
-    const apps = await api.getCompanyApplications(_companyAuth());
+    const apps = (await api.getCompanyApplications(_companyAuth())).slice().sort((a, b) => {
+      const appliedA = new Date(a.appliedAt).getTime() || 0;
+      const appliedB = new Date(b.appliedAt).getTime() || 0;
+      return appliedB - appliedA || Number(b.id) - Number(a.id);
+    });
+    const statuses = [...new Set(apps.map(a => a.status).filter(Boolean))].sort();
+    const internships = [...new Set(apps.map(a => a.internshipTitle).filter(Boolean))].sort((a, b) => a.localeCompare(b));
     document.getElementById('page-applicants').innerHTML = `
       <div class="page-header"><div><div class="page-title">Student Applications</div>
         <div class="page-subtitle">Review applications and extend or decline offers</div>
       </div></div>
       ${!apps.length ? `<div class="empty-state card"><div class="icon">📋</div><p>No applications yet.</p></div>` :
-      `<div class="card"><div class="table-wrap"><table>
+      `<div class="card">
+        <div class="form-row" style="align-items:end">
+          <div class="form-group"><label for="applicant-search">Search student</label><input id="applicant-search" type="search" placeholder="Name or email..." /></div>
+          <div class="form-group"><label for="applicant-status-filter">Status</label><select id="applicant-status-filter"><option value="">All statuses</option>${statuses.map(status => `<option value="${status}">${status.replace(/_/g, ' ')}</option>`).join('')}</select></div>
+          <div class="form-group"><label for="applicant-internship-filter">Internship</label><select id="applicant-internship-filter"><option value="">All internships</option>${internships.map(title => `<option value="${title}">${title}</option>`).join('')}</select></div>
+        </div>
+        <div class="table-wrap"><table>
         <thead><tr><th>Student</th><th>University</th><th>CGPA</th><th>Skills</th><th>Position</th><th>Applied</th><th>Status</th><th>Actions</th></tr></thead>
-        <tbody>${apps.map(a=>{
+        <tbody id="company-applicants-rows"></tbody>
+      </table></div></div>`}`;
+    if (!apps.length) return;
+
+    const renderRows = () => {
+      const query = document.getElementById('applicant-search').value.trim().toLowerCase();
+      const statusFilter = document.getElementById('applicant-status-filter').value;
+      const internshipFilter = document.getElementById('applicant-internship-filter').value;
+      const filtered = apps.filter(a => {
+        const student = a.studentDetails || a;
+        const searchable = `${student.name || a.studentName || ''} ${student.email || a.studentEmail || ''}`.toLowerCase();
+        return (!query || searchable.includes(query)) &&
+          (!statusFilter || a.status === statusFilter) &&
+          (!internshipFilter || a.internshipTitle === internshipFilter);
+      });
+      document.getElementById('company-applicants-rows').innerHTML = filtered.length ? filtered.map(a=>{
             const s = a.studentDetails || a;
             const studentName = s && (s.name || s.studentName) ? (s.name || s.studentName) : '';
             const studentEmail = s && (s.email || s.studentEmail) ? (s.email || s.studentEmail) : '';
             const studentUniversity = s && (s.university || s.studentUniversity) ? (s.university || s.studentUniversity) : '—';
             const studentCgpa = s && (s.cgpa || s.studentCgpa) ? (s.cgpa || s.studentCgpa) : '—';
             const studentSkills = s && (s.skills || s.studentSkills) ? (s.skills || s.studentSkills) : '—';
-            const docsBtn = (s && s.transcriptFileId) ? `<div style="margin-top:6px"><button class="btn btn-outline btn-sm" onclick="viewFile(${s.transcriptFileId})">Transcript</button></div>` : '';
+            const studentDetails = [
+              s.program || 'Program not specified',
+              s.semester ? `Semester ${s.semester}` : 'Semester not specified',
+              s.electiveCourse ? `Elective: ${s.electiveCourse}` : 'Elective not specified',
+            ].join(' · ');
+            const docsBtn = `<div style="display:flex;gap:6px;margin-top:6px">
+              ${s.hasTranscript ? `<button class="btn btn-outline btn-sm" onclick="viewApplicantDocument(${a.id},'transcript')">Transcript</button>` : ''}
+              ${s.hasCv ? `<button class="btn btn-outline btn-sm" onclick="viewApplicantDocument(${a.id},'cv')">CV</button>` : ''}
+            </div>`;
             return `<tr>
               <td>
                 <strong>${studentName}</strong><br>
                 <span style="font-size:11px;color:var(--muted)">${studentEmail||''}</span>
+                <div style="font-size:11px;color:var(--muted);margin-top:3px">${studentDetails}</div>
                 ${docsBtn}
               </td>
               <td style="font-size:12px">${studentUniversity||'—'}</td>
               <td style="font-size:12px"><strong>${studentCgpa||'—'}</strong></td>
               <td style="font-size:11px;color:var(--muted)">${studentSkills||'—'}</td>
               <td>${a.internshipTitle}</td>
-              <td>${a.appliedAt}</td>
+              <td>${a.appliedAt ? new Date(a.appliedAt).toLocaleDateString() : '—'}</td>
               <td>${badge(a.status)}</td>
               <td><div class="td-actions">
                 ${a.status==='pending'?`
                   <button class="btn btn-success" onclick="openReviewModal(${a.id},'company_accepted')">Accept</button>
-                  <button class="btn btn-danger"  onclick="reviewApplication(${a.id},'company_rejected','')">Reject</button>`:''}
+                  <button class="btn btn-danger" onclick="openReviewModal(${a.id},'company_rejected')">Reject</button>`:''}
                 ${isActiveIntern(a.status)?
                   `<button class="btn btn-warning btn-sm" onclick="navigateTo('file-complaint');window._complaintApp=${a.id}">File Complaint</button>`:''}
                 ${a.status==='company_accepted'||a.status==='company_rejected'?'<span style="font-size:12px;color:var(--muted)">Decision sent</span>':''}
               </div></td>
             </tr>`;
-          }).join('')}</tbody>
-      </table></div></div>`}`;
+          }).join('') : '<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:24px">No applications match these filters.</td></tr>';
+    };
+    ['applicant-search', 'applicant-status-filter', 'applicant-internship-filter'].forEach(id => {
+      document.getElementById(id).addEventListener('input', renderRows);
+      document.getElementById(id).addEventListener('change', renderRows);
+    });
+    renderRows();
   } catch(e) { showPageError(document.getElementById('page-applicants'), e.message); }
 }
 
 function openReviewModal(id, status) {
   const container = document.createElement('div');
-  const h3 = document.createElement('h3'); h3.textContent = 'Accept Application'; container.appendChild(h3);
+  const isRejecting = status === 'company_rejected';
+  const h3 = document.createElement('h3'); h3.textContent = isRejecting ? 'Reject Application' : 'Accept Application'; container.appendChild(h3);
   const group = document.createElement('div'); group.className = 'form-group';
-  const label = document.createElement('label'); label.textContent = 'Message to Student (Optional)';
-  const textarea = document.createElement('textarea'); textarea.id = 'review-msg'; textarea.placeholder = 'e.g. We are pleased to offer you this internship. Please confirm at your earliest convenience.';
+  const label = document.createElement('label'); label.textContent = isRejecting ? 'Reason for rejection *' : 'Message to Student (Optional)';
+  const textarea = document.createElement('textarea'); textarea.id = 'review-msg'; textarea.maxLength = 300;
+  textarea.placeholder = isRejecting ? 'Briefly explain why the application was not selected.' : 'e.g. We are pleased to offer you this internship. Please confirm at your earliest convenience.';
   group.appendChild(label); group.appendChild(textarea); container.appendChild(group);
   const actions = document.createElement('div'); actions.className = 'modal-actions';
-  const btnCancel = document.createElement('button'); btnCancel.className = 'btn btn-outline'; btnCancel.textContent = 'Cancel'; btnCancel.onclick = closeModal;
-  const btnSend = document.createElement('button'); btnSend.className = 'btn btn-success'; btnSend.textContent = 'Send Offer';
-  btnSend.onclick = function() { reviewApplication(id, 'company_accepted', document.getElementById('review-msg').value); };
+  const btnCancel = document.createElement('button'); btnCancel.className = 'btn btn-outline'; btnCancel.textContent = 'Cancel';
+  const btnSend = document.createElement('button'); btnSend.className = isRejecting ? 'btn btn-danger' : 'btn btn-success'; btnSend.textContent = isRejecting ? 'Reject Application' : 'Send Offer';
   actions.appendChild(btnCancel); actions.appendChild(btnSend); container.appendChild(actions);
   openModal(container.innerHTML);
+  const modalContent = document.getElementById('modal-content');
+  modalContent.querySelector('.btn-outline').addEventListener('click', closeModal);
+  modalContent.querySelector(isRejecting ? '.btn-danger' : '.btn-success').addEventListener('click', () => {
+    reviewApplication(id, status, modalContent.querySelector('#review-msg').value);
+  });
+}
+
+async function viewApplicantDocument(applicationId, type) {
+  try {
+    const document = await api.getApplicationDocument(applicationId, type);
+    if (!document.base64) throw new Error(`Student ${type} is not available.`);
+    const src = document.base64.startsWith('data:')
+      ? document.base64
+      : `data:${document.fileType || 'application/octet-stream'};base64,${document.base64}`;
+    openDocumentPreview(src, document.fileName || (type === 'cv' ? 'CV' : 'Transcript'));
+  } catch (e) {
+    showToast(e.message || `Could not load student ${type}.`, 'error');
+  }
 }
 
 async function reviewApplication(id, status, feedback) {
+  if (status === 'company_rejected' && !feedback.trim()) {
+    return showToast('Please provide a short reason for rejecting this application.', 'error');
+  }
   try {
     await api.updateApplication(id, status, feedback, _companyAuth());
     closeModal();
