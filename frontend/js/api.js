@@ -160,6 +160,7 @@ function normalizeInternship(i) {
     riphahApproved: !!(i.riphahApproved || i.sysadminApproved),
     isRemote: !!i.isRemote,
     applicantsCount: Number(i.applicantsCount) || 0,
+    eligibilityIssues: i.eligibilityIssues || i.criteriaIssues || [],
   };
 }
 
