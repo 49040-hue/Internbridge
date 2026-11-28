@@ -129,8 +129,58 @@ try {
       // result may vary by driver; log affectedRows if present
       if (result && (result.affectedRows !== undefined)) console.log(`[cron] Closed ${result.affectedRows} expired internships.`);
       else console.log('[cron] Daily close job completed.');
+
+      const { createNotification } = require('./routes/notifications');
+      const [upcomingCompletions] = await db.execute(
+        `SELECT id, studentId, companyId, studentName, company, internshipTitle, endDate
+         FROM applications
+         WHERE status = 'sysadmin_approved' AND endDate IS NOT NULL
+           AND DATE(endDate) <= DATE_ADD(CURDATE(), INTERVAL 7 DAY)`
+      );
+      const completionReminderTitle = 'Internship Completion Reminder';
+      for (const application of upcomingCompletions) {
+        const recipients = [application.companyId, application.studentId].filter(Boolean);
+        for (const userId of recipients) {
+          const [existing] = await db.execute(
+            'SELECT id FROM notifications WHERE userId = ? AND title = ? AND message LIKE ? LIMIT 1',
+            [userId, completionReminderTitle, `%Application #${application.id}%`]
+          );
+          if (!existing.length) {
+            await createNotification(
+              userId,
+              completionReminderTitle,
+              `Internship ${application.internshipTitle} is due to end on ${application.endDate}. Application #${application.id}.`,
+              'info'
+            );
+          }
+        }
+      }
+
+      const [staleEvaluations] = await db.execute(
+        `SELECT id, studentName, company, internshipTitle
+         FROM applications
+         WHERE status = 'company_completed' AND completedAt < DATE_SUB(NOW(), INTERVAL 14 DAY)`
+      );
+      const [universityUsers] = await db.execute("SELECT id FROM users WHERE role = 'university'");
+      const evaluationReminderTitle = 'Completion Verification Reminder';
+      for (const application of staleEvaluations) {
+        for (const university of universityUsers) {
+          const [existing] = await db.execute(
+            'SELECT id FROM notifications WHERE userId = ? AND title = ? AND message LIKE ? LIMIT 1',
+            [university.id, evaluationReminderTitle, `%Application #${application.id}%`]
+          );
+          if (!existing.length) {
+            await createNotification(
+              university.id,
+              evaluationReminderTitle,
+              `Completion evaluation for ${application.studentName} at ${application.company} (${application.internshipTitle}) needs verification. Application #${application.id}.`,
+              'warning'
+            );
+          }
+        }
+      }
     } catch (err) {
-      console.error('[cron] Error closing expired internships:', err);
+      console.error('[cron] Error running daily internship jobs:', err);
     }
   }, { scheduled: true, timezone: process.env.CRONTZ || 'UTC' });
 } catch (e) {
