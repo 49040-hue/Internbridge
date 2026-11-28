@@ -22,7 +22,7 @@ router.get('/stats', authMiddleware, requireRole('university', 'sysadmin'), asyn
     const [internshipsTotal] = await db.execute('SELECT COUNT(*) as c FROM internships');
     const [openInternships] = await db.execute("SELECT COUNT(*) as c FROM internships WHERE status = 'open'");
     const [sysadminApproved] = await db.execute('SELECT COUNT(*) as c FROM internships WHERE sysadminApproved = 1');
-    const [pendingApproval] = await db.execute("SELECT COUNT(*) as c FROM internships WHERE sysadminApproved = 0 AND status = 'open'");
+    const [pendingApproval] = await db.execute("SELECT COUNT(*) as c FROM internships WHERE COALESCE(sysadminApproved, 0) = 0 AND status = 'open'");
     const [applicationsTotal] = await db.execute('SELECT COUNT(*) as c FROM applications');
     const [applicationsPending] = await db.execute("SELECT COUNT(*) as c FROM applications WHERE status = 'pending'");
     const [applicationsAccepted] = await db.execute("SELECT COUNT(*) as c FROM applications WHERE status = 'company_accepted'");
