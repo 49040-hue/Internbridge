@@ -229,6 +229,7 @@ async function applyForInternship(id) {
 async function initMyApplications() {
   try {
     const apps = await api.getMyApplications(authToken);
+    window._myApplications = apps;
     document.getElementById('page-my-applications').innerHTML = `
       <div class="page-header">
         <div><div class="page-title">My Applications</div>
@@ -238,17 +239,73 @@ async function initMyApplications() {
       ${!apps.length ? `<div class="empty-state card"><div class="icon">📋</div>
         <p>No applications yet. <a style="color:var(--teal);cursor:pointer" onclick="navigateTo('search')">Search internships →</a></p></div>` :
       `<div class="card"><div class="table-wrap"><table>
-        <thead><tr><th>Position</th><th>Company</th><th>Applied</th><th>Company Feedback</th><th>Status</th><th>Action</th></tr></thead>
+        <thead><tr><th>Position</th><th>Company</th><th>Applied</th><th>End Date</th><th>Company Feedback</th><th>Status</th><th>Action</th></tr></thead>
         <tbody>${apps.map(a=>`<tr>
           <td><strong>${a.internshipTitle}</strong></td>
           <td class="text-teal">${a.company}</td>
           <td>${a.appliedAt}</td>
+          <td>${a.endDate || '—'}</td>
           <td style="font-size:12px;color:var(--muted)">${a.companyFeedback||'—'}</td>
           <td>${badge(a.status)}</td>
-          <td>${a.status==='company_accepted'?`<button class="btn btn-warning btn-sm" onclick="navigateTo('decisions')">Decide →</button>`:'—'}</td>
+          <td>
+            ${a.status === 'company_accepted' ? `<button class="btn btn-warning btn-sm" onclick="navigateTo('decisions')">Decide →</button>` : ''}
+            ${a.status === 'completed' ? `<button class="btn btn-outline btn-sm" onclick="downloadCompletionCertificate(${a.id})">Download Certificate</button>` : ''}
+            ${['student_confirmed', 'sysadmin_approved'].includes(a.status) ? `<button class="btn btn-danger btn-sm" onclick="openWithdrawModal(${a.id})">Withdraw</button>` : ''}
+            ${a.status === 'company_accepted' || a.status === 'completed' || ['student_confirmed', 'sysadmin_approved'].includes(a.status) ? '' : '—'}
+          </td>
         </tr>`).join('')}</tbody>
       </table></div></div>`}`;
   } catch(e) { showPageError(document.getElementById('page-my-applications'), e.message); }
+}
+
+function downloadCompletionCertificate(applicationId) {
+  const application = (window._myApplications || []).find(item => Number(item.id) === Number(applicationId));
+  if (!application || application.status !== 'completed') return showToast('Verified completion certificate is not available.', 'error');
+  const escapeHtml = value => String(value || '').replace(/[&<>"']/g, char => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[char]));
+  const certificateWindow = window.open('', '_blank');
+  if (!certificateWindow) return showToast('Allow pop-ups to open the certificate.', 'error');
+  certificateWindow.document.write(`<!doctype html>
+    <html><head><title>Internship Completion Certificate</title>
+      <style>
+        body{font-family:Georgia,serif;color:#17324d;margin:0;padding:48px;background:#f4f6f8}
+        .certificate{max-width:900px;margin:auto;padding:64px;border:12px double #237c82;background:#fff;text-align:center}
+        h1{font-size:38px;margin:12px 0;color:#17324d}h2{font-size:25px;margin:24px 0;color:#237c82}
+        p{font-size:18px;line-height:1.6}.details{margin:28px auto;font-size:17px}
+        @media print{body{padding:0;background:#fff}.certificate{border-color:#237c82}}
+      </style></head><body><main class="certificate">
+        <div>RIPHAH INTERNATIONAL UNIVERSITY</div><h1>Certificate of Completion</h1>
+        <p>This certifies that</p><h2>${escapeHtml(currentUser?.name || application.studentName)}</h2>
+        <p>has successfully completed an internship at <strong>${escapeHtml(application.company)}</strong></p>
+        <p><strong>${escapeHtml(application.internshipTitle)}</strong></p>
+        <div class="details">
+          <p>Internship dates: ${escapeHtml(application.startDate)} – ${escapeHtml(application.endDate)}</p>
+          <p>Hours completed: ${escapeHtml(application.hoursCompleted)}</p>
+          <p>Performance rating: ${escapeHtml(application.performanceRating)} / 5</p>
+        </div>
+        <p>Verified by Riphah International University</p>
+      </main><script>window.onload=()=>window.print();</script></body></html>`);
+  certificateWindow.document.close();
+}
+
+function openWithdrawModal(applicationId) {
+  openModal(`
+    <h3>Withdraw from Internship</h3>
+    <div class="form-group"><label for="withdraw-reason">Reason *</label><textarea id="withdraw-reason" maxlength="1000" placeholder="Briefly explain why you are withdrawing."></textarea></div>
+    <div class="modal-actions"><button type="button" class="btn btn-outline" id="withdraw-cancel">Cancel</button><button type="button" class="btn btn-danger" id="withdraw-submit">Withdraw</button></div>`);
+  document.getElementById('withdraw-cancel').addEventListener('click', closeModal);
+  document.getElementById('withdraw-submit').addEventListener('click', async () => {
+    try {
+      const reason = document.getElementById('withdraw-reason').value.trim();
+      if (!reason) return showToast('Please provide a reason for withdrawing.', 'error');
+      await api.withdrawApplication(applicationId, reason);
+      closeModal();
+      showToast('You have withdrawn from this internship.', 'info');
+      await initMyApplications();
+      updateSidebarBadges();
+    } catch (e) { showToast(e.message, 'error'); }
+  });
 }
 
 async function initDecisionsPage() {
