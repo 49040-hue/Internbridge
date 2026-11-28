@@ -192,6 +192,168 @@ router.get('/all', authMiddleware, requireRole('university', 'sysadmin'), async 
   }
 });
 
+// GET /api/applications/completed — university completion queue and verified completions.
+router.get('/completed', authMiddleware, requireRole('university', 'sysadmin'), async (req, res) => {
+  try {
+    const [rows] = await db.execute(
+      `SELECT a.*, s.name AS studentFullName, s.email AS studentEmail,
+              s.program AS studentProgram, s.semester AS studentSemester,
+              c.name AS companyName, i.title AS internshipTitleActual
+       FROM applications a
+       JOIN users s ON s.id = a.studentId
+       LEFT JOIN users c ON c.id = a.companyId
+       LEFT JOIN internships i ON i.id = a.internshipId
+       WHERE a.status IN ('company_completed', 'completed')
+       ORDER BY a.completedAt DESC, a.id DESC`
+    );
+    res.json(rows.map(row => ({
+      ...row,
+      studentDetails: {
+        id: row.studentId,
+        name: row.studentFullName,
+        email: row.studentEmail,
+        program: row.studentProgram,
+        semester: row.studentSemester,
+      },
+      companyDetails: { id: row.companyId, name: row.companyName },
+      internshipDetails: { id: row.internshipId, title: row.internshipTitleActual || row.internshipTitle },
+    })));
+  } catch (err) {
+    console.error('Get completed applications error:', err);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
+});
+
+// POST /api/applications/:id/complete — company submits its completion evaluation.
+router.post('/:id/complete', authMiddleware, requireRole('company'), async (req, res) => {
+  const hoursCompleted = Number(req.body.hoursCompleted);
+  const performanceRating = Number(req.body.performanceRating);
+  const supervisorFeedback = typeof req.body.supervisorFeedback === 'string' ? req.body.supervisorFeedback.trim() : '';
+  if (!Number.isInteger(hoursCompleted) || hoursCompleted < 0) {
+    return res.status(400).json({ error: 'Hours completed must be a non-negative whole number.' });
+  }
+  if (!Number.isInteger(performanceRating) || performanceRating < 1 || performanceRating > 5) {
+    return res.status(400).json({ error: 'Performance rating must be an integer from 1 to 5.' });
+  }
+  if (!supervisorFeedback) return res.status(400).json({ error: 'Supervisor feedback is required.' });
+  try {
+    const [rows] = await db.execute('SELECT * FROM applications WHERE id = ? AND companyId = ? LIMIT 1', [parseInt(req.params.id, 10), req.user.id]);
+    const application = rows[0];
+    if (!application) return res.status(404).json({ error: 'Application not found for this company.' });
+    if (application.status !== 'sysadmin_approved') {
+      return res.status(400).json({ error: 'Only ongoing, university-approved internships can be marked completed.' });
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    if (process.env.ALLOW_EARLY_COMPLETION !== 'true' && application.endDate && today < String(application.endDate).slice(0, 10)) {
+      return res.status(400).json({ error: `This internship cannot be completed before ${String(application.endDate).slice(0, 10)}.` });
+    }
+    const completedAt = new Date().toISOString();
+    await db.execute(
+      `UPDATE applications
+       SET status = 'company_completed', hoursCompleted = ?, performanceRating = ?,
+           supervisorFeedback = ?, recommendIntern = ?, completedAt = ?
+       WHERE id = ?`,
+      [hoursCompleted, performanceRating, supervisorFeedback, req.body.recommendIntern ? 1 : 0, completedAt, application.id]
+    );
+    const { createNotification } = require('./notifications');
+    await createNotification(application.studentId, 'Internship Completion Submitted', `${application.company} submitted a completion evaluation for ${application.internshipTitle}.`, 'info');
+    const [reviewers] = await db.execute("SELECT id FROM users WHERE role IN ('university', 'sysadmin')");
+    for (const reviewer of reviewers) {
+      await createNotification(reviewer.id, 'Internship Completion Needs Verification', `${application.studentName} completed ${application.internshipTitle} at ${application.company}. Application #${application.id}.`, 'info');
+    }
+    const [updated] = await db.execute('SELECT * FROM applications WHERE id = ? LIMIT 1', [application.id]);
+    res.json(updated[0]);
+  } catch (err) {
+    console.error('Submit completion error:', err);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
+});
+
+// PATCH /api/applications/:id/verify-completion — university verifies or queries an evaluation.
+router.patch('/:id/verify-completion', authMiddleware, requireRole('university', 'sysadmin'), async (req, res) => {
+  const { action } = req.body;
+  const note = typeof req.body.note === 'string' ? req.body.note.trim() : '';
+  if (!['verify', 'query'].includes(action)) return res.status(400).json({ error: 'Action must be verify or query.' });
+  if (action === 'query' && !note) return res.status(400).json({ error: 'A note is required when querying a completion.' });
+  try {
+    const [rows] = await db.execute('SELECT * FROM applications WHERE id = ? LIMIT 1', [parseInt(req.params.id, 10)]);
+    const application = rows[0];
+    if (!application) return res.status(404).json({ error: 'Application not found.' });
+    if (application.status !== 'company_completed') return res.status(400).json({ error: 'Only company-submitted completions can be verified or queried.' });
+    const { createNotification } = require('./notifications');
+    if (action === 'verify') {
+      const verifiedAt = new Date().toISOString();
+      await db.execute(
+        "UPDATE applications SET status = 'completed', completionVerifiedAt = ?, completionVerifiedBy = ?, completionNote = NULL WHERE id = ?",
+        [verifiedAt, req.user.id, application.id]
+      );
+      await createNotification(application.studentId, 'Internship Completion Verified', `Riphah verified your completion of ${application.internshipTitle}.`, 'success');
+      await createNotification(application.companyId, 'Internship Completion Verified', `Riphah verified the completion for ${application.studentName} in ${application.internshipTitle}.`, 'success');
+    } else {
+      await db.execute(
+        "UPDATE applications SET status = 'sysadmin_approved', completionNote = ? WHERE id = ?",
+        [note, application.id]
+      );
+      await createNotification(application.companyId, 'Completion Evaluation Queried', `Riphah requested changes to the completion evaluation for ${application.studentName} in ${application.internshipTitle}: ${note}`, 'warning');
+    }
+    const [updated] = await db.execute('SELECT * FROM applications WHERE id = ? LIMIT 1', [application.id]);
+    res.json(updated[0]);
+  } catch (err) {
+    console.error('Verify completion error:', err);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
+});
+
+// PATCH /api/applications/:id/terminate — company ends an ongoing internship early.
+router.patch('/:id/terminate', authMiddleware, requireRole('company'), async (req, res) => {
+  const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : '';
+  if (!reason) return res.status(400).json({ error: 'A reason is required to end an internship early.' });
+  try {
+    const [rows] = await db.execute('SELECT * FROM applications WHERE id = ? AND companyId = ? LIMIT 1', [parseInt(req.params.id, 10), req.user.id]);
+    const application = rows[0];
+    if (!application) return res.status(404).json({ error: 'Application not found for this company.' });
+    if (application.status !== 'sysadmin_approved') return res.status(400).json({ error: 'Only ongoing internships can be ended early.' });
+    await db.execute("UPDATE applications SET status = 'terminated', completionNote = ?, completedAt = ? WHERE id = ?", [reason, new Date().toISOString(), application.id]);
+    const { createNotification } = require('./notifications');
+    await createNotification(application.studentId, 'Internship Ended Early', `${application.company} ended your internship ${application.internshipTitle} early: ${reason}`, 'warning');
+    const [reviewers] = await db.execute("SELECT id FROM users WHERE role IN ('university', 'sysadmin')");
+    for (const reviewer of reviewers) {
+      await createNotification(reviewer.id, 'Internship Ended Early', `${application.company} ended ${application.studentName}'s internship ${application.internshipTitle}: ${reason}. Application #${application.id}.`, 'warning');
+    }
+    const [updated] = await db.execute('SELECT * FROM applications WHERE id = ? LIMIT 1', [application.id]);
+    res.json(updated[0]);
+  } catch (err) {
+    console.error('Terminate internship error:', err);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
+});
+
+// PATCH /api/applications/:id/withdraw — student withdraws from a confirmed internship.
+router.patch('/:id/withdraw', authMiddleware, requireRole('student'), async (req, res) => {
+  const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : '';
+  if (!reason) return res.status(400).json({ error: 'A reason is required to withdraw.' });
+  try {
+    const [rows] = await db.execute('SELECT * FROM applications WHERE id = ? AND studentId = ? LIMIT 1', [parseInt(req.params.id, 10), req.user.id]);
+    const application = rows[0];
+    if (!application) return res.status(404).json({ error: 'Application not found.' });
+    if (!['student_confirmed', 'sysadmin_approved'].includes(application.status)) {
+      return res.status(400).json({ error: 'Only confirmed or approved internships can be withdrawn.' });
+    }
+    await db.execute("UPDATE applications SET status = 'withdrawn', completionNote = ?, completedAt = ? WHERE id = ?", [reason, new Date().toISOString(), application.id]);
+    const { createNotification } = require('./notifications');
+    await createNotification(application.companyId, 'Internship Withdrawn', `${application.studentName} withdrew from ${application.internshipTitle}: ${reason}`, 'warning');
+    const [reviewers] = await db.execute("SELECT id FROM users WHERE role IN ('university', 'sysadmin')");
+    for (const reviewer of reviewers) {
+      await createNotification(reviewer.id, 'Internship Withdrawn', `${application.studentName} withdrew from ${application.internshipTitle} at ${application.company}: ${reason}. Application #${application.id}.`, 'warning');
+    }
+    const [updated] = await db.execute('SELECT * FROM applications WHERE id = ? LIMIT 1', [application.id]);
+    res.json(updated[0]);
+  } catch (err) {
+    console.error('Withdraw internship error:', err);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
+});
+
 // GET /api/applications/:id/document/:type — return a student's transcript or CV to authorized application participants.
 router.get('/:id/document/:type', authMiddleware, async (req, res) => {
   const { type } = req.params;
@@ -443,7 +605,15 @@ router.patch('/:id/sysadmin-approve', authMiddleware, requireRole('sysadmin', 'u
         return res.status(500).json({ error: 'Internal server error.' });
       }
     }
-    await db.execute("UPDATE applications SET status = 'sysadmin_approved', sysadminApproved = 1 WHERE id = ?", [app.id]);
+    const [internshipRows] = await db.execute('SELECT durationWeeks FROM internships WHERE id = ? LIMIT 1', [app.internshipId]);
+    const startDate = new Date().toISOString().slice(0, 10);
+    const endDateValue = new Date(`${startDate}T00:00:00.000Z`);
+    endDateValue.setUTCDate(endDateValue.getUTCDate() + (Number(internshipRows[0] && internshipRows[0].durationWeeks) || 0) * 7);
+    const endDate = endDateValue.toISOString().slice(0, 10);
+    await db.execute(
+      "UPDATE applications SET status = 'sysadmin_approved', sysadminApproved = 1, startDate = ?, endDate = ? WHERE id = ?",
+      [startDate, endDate, app.id]
+    );
     console.log(`System Admin gave final approval: ${app.studentName} at ${app.company}`);
     // Send email to student notifying final approval
     try {
