@@ -573,6 +573,18 @@ const api = {
     return await res.json();
   },
 
+  getApplicationDocument: async (applicationId, type) => {
+    const tok = await _getLatestToken();
+    const res = await fetch(`/api/applications/${encodeURIComponent(applicationId)}/document/${encodeURIComponent(type)}`, {
+      headers: tok ? { 'Authorization': 'Bearer ' + tok } : {},
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.error || `Failed to fetch student ${type}.`);
+    }
+    return await res.json();
+  },
+
   getAllApplications: async () => {
     const tok = await _getLatestToken();
     const res = await fetch('/api/applications/all', { headers: tok ? { 'Authorization': 'Bearer ' + tok } : {} });
