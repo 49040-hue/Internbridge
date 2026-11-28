@@ -74,6 +74,7 @@ router.get('/', async (req, res) => {
       sql += ' AND durationWeeks <= ?';
       params.push(parseInt(durationMax, 10) || 0);
     }
+    sql += ' ORDER BY id DESC';
     const [rows] = await db.execute(sql, params);
     const internshipIds = rows.map(i => i.id);
     const [countRows] = internshipIds.length
@@ -92,7 +93,7 @@ router.get('/', async (req, res) => {
 // Companies can read company mine using path parameters and any query filters supported by this endpoint; it returns the requested data or a not-found/error response. Keeping this read in the router applies its access and record-scoping rules consistently.
 router.get('/company/mine', authMiddleware, requireRole('company'), async (req, res) => {
   try {
-    const [rows] = await db.execute('SELECT * FROM internships WHERE companyId = ?', [req.user.id]);
+    const [rows] = await db.execute('SELECT * FROM internships WHERE companyId = ? ORDER BY id DESC', [req.user.id]);
     const internshipIds = rows.map(i => i.id);
     const [countRows] = internshipIds.length
       ? await db.execute(`SELECT internshipId, COUNT(*) AS c FROM applications WHERE internshipId IN (${internshipIds.map(() => '?').join(',')}) GROUP BY internshipId`, internshipIds)
