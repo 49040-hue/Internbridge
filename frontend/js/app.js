@@ -6,7 +6,8 @@ function badge(status) {
     open:'Open', verified:'Verified', accepted:'Accepted',
     student_confirmed:'Confirmed', university_approved:'Uni Approved',
     sysadmin_approved:'Approved',
-    completed:'Completed', pending:'Pending', company_accepted:'Offer Received',
+    completed:'Completed', company_completed:'Needs Verification', terminated:'Terminated', withdrawn:'Withdrawn',
+    pending:'Pending', company_accepted:'Offer Received',
     rejected:'Rejected', closed:'Closed', student_declined:'Closed - another offer accepted',
     company_rejected:'Not Selected', info:'Info', resolved:'Resolved', approved:'Approved',
   };
@@ -150,6 +151,7 @@ const sidebarConfig = {
     { id:'verify-students',     label:'Verify Students',      icon:'👤', badge:true },
     { id:'verify-companies',    label:'Verify Companies',     icon:'✅', badge:true },
     { id:'approve-internships', label:'Approve Internships',  icon:'📋', badge:true },
+    { id:'completions',         label:'Completions',           icon:'🎓', badge:true },
     { id:'self-found-review',   label:'Self-Found Review',    icon:'🏢', badge:true },
     { id:'all-applications',    label:'All Applications',     icon:'📂' },
     { id:'student-details',     label:'Student Details',      icon:'👤' },
@@ -193,6 +195,7 @@ function getPageInit(pageId) {
     'verify-students':      'initVerifyStudents',
     'verify-companies':     'initVerifyCompanies',
     'approve-internships':  'initApproveInternships',
+    'completions':          'initCompletions',
     'self-found-review':    'initSelfFoundReview',
     'all-applications':     'initAllApplications',
     'student-details':      'initStudentDetails',
@@ -293,10 +296,11 @@ async function updateSidebarBadges() {
       setBadge('my-applications', apps.filter(a => a.status === 'pending').length);
     }
     if (currentUser.role === 'university') {
-      const stats = await api.getAdminStats();
+      const [stats, completions] = await Promise.all([api.getAdminStats(), api.getCompletedApplications()]);
       setBadge('verify-students',     stats.pendingStudents);
       setBadge('verify-companies',    stats.pendingCompanies);
       setBadge('approve-internships', stats.pendingApproval);
+      setBadge('completions',         completions.filter(application => application.status === 'company_completed').length);
       setBadge('self-found-review',   stats.pendingSelfFound);
       setBadge('complaints',          stats.openComplaints);
     }
