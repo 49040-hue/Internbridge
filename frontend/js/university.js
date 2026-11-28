@@ -251,7 +251,78 @@ async function verifyCompany(id, status, note) {
 async function initApproveInternships() {
   try {
     const internships = await api.getAllInternshipsForAdmin();
-    const pending = internships.filter(i=>!i.riphahApproved&&i.status==='open');
+    const categories = {
+      pending: internships.filter(i => !i.riphahApproved && i.status === 'open'),
+      approved: internships.filter(i => i.riphahApproved),
+      rejected: internships.filter(i => i.status === 'closed' && i.rejectionNote),
+      closed: internships.filter(i => i.status === 'closed' && !i.rejectionNote),
+    };
+    Object.values(categories).forEach(list => list.sort((a, b) => Number(b.id) - Number(a.id)));
+    const formatDate = value => {
+      if (!value) return '—';
+      const date = new Date(value);
+      return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('en-GB', { day:'numeric', month:'short', year:'numeric' });
+    };
+    const hasPossibleDuplicate = internship => internships.some(other =>
+      other.id !== internship.id &&
+      String(other.company || '').trim().toLowerCase() === String(internship.company || '').trim().toLowerCase() &&
+      String(other.title || '').trim().toLowerCase() === String(internship.title || '').trim().toLowerCase());
+    const isDeadlineFarAway = internship => {
+      if (!internship.deadline) return false;
+      const deadline = new Date(internship.deadline);
+      if (Number.isNaN(deadline.getTime())) return false;
+      const twelveMonthsFromNow = new Date();
+      twelveMonthsFromNow.setMonth(twelveMonthsFromNow.getMonth() + 12);
+      return deadline > twelveMonthsFromNow;
+    };
+    const renderInternships = (list, filterText) => {
+      const query = filterText.trim().toLowerCase();
+      const filtered = list.filter(i =>
+        `${i.title || ''} ${i.company || ''}`.toLowerCase().includes(query));
+      if (!filtered.length) {
+        const message = query ? 'No matching internship posts.' : 'No posts in this category.';
+        return `<div class="empty-state card"><p>${message}</p></div>`;
+      }
+      return filtered.map(i => {
+        const issues = i.eligibilityIssues || [];
+        const ok = issues.length === 0;
+        const issuesEncoded = encodeURIComponent(JSON.stringify(issues));
+        const statusLabel = i.riphahApproved
+          ? '<span class="chip-ok">✓ Approved</span>'
+          : i.status === 'closed' && i.rejectionNote
+            ? '<span style="color:var(--red);font-size:11px">✗ Rejected</span>'
+            : i.status === 'closed'
+              ? '<span class="chip-warn">Closed</span>'
+              : '<span class="chip-warn">⏳ Pending Approval</span>';
+        return `<div class="internship-card" data-intern-id="${i.id}" data-issues="${issuesEncoded}" style="flex-direction:column;align-items:stretch">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px">
+            <div>
+              <div class="title">${i.title} ${statusLabel}
+                ${hasPossibleDuplicate(i) ? '<span class="chip-warn">Possible duplicate</span>' : ''}
+                ${isDeadlineFarAway(i) ? '<span class="chip-warn">Deadline is more than 12 months away</span>' : ''}
+              </div>
+              <div class="company-name">${i.company} — ${i.city}</div>
+              <div class="meta">
+                <span>⏰ Deadline: ${formatDate(i.deadline)}</span>
+                <span>⏳ ${i.duration || '—'}</span>
+                <span>💰 ${i.stipend || '—'}</span>
+                <span>👥 ${i.applicantsCount} applied</span>
+                <span>Posted on ${formatDate(i.createdAt)}</span>
+              </div>
+            </div>
+          </div>
+          ${i.description?`<p style="font-size:12px;color:var(--muted);margin-bottom:8px">${i.description}</p>`:''}
+          ${ok?`<div style="margin-bottom:8px"><span class="chip-ok">✓ Meets all Riphah criteria</span></div>`:
+            `<div style="margin-bottom:8px">${issues.map(x=>`<div class="alert alert-danger" style="margin-bottom:6px"><span class="alert-icon">✗</span> ${x}</div>`).join('')}</div>`}
+          ${i.rejectionNote?`<div style="font-size:12px;color:var(--red);margin-bottom:8px">Rejection reason: ${i.rejectionNote}</div>`:''}
+          ${!i.riphahApproved && i.status === 'open' ? `
+            <div style="display:flex;gap:10px">
+              <button class="btn btn-success btn-sm" onclick="${ok?`approveInternship(${i.id})`:`openApproveOverrideModal(${i.id})`}">✓ Approve Post</button>
+              <button class="btn btn-danger btn-sm" onclick="openRejectInternshipModal(${i.id})">✗ Reject Post</button>
+            </div>` : ''}
+        </div>`;
+      }).join('');
+    };
     document.getElementById('page-approve-internships').innerHTML = `
       <div class="page-header"><div>
         <div class="page-title">Approve Internship Posts</div>
@@ -260,37 +331,27 @@ async function initApproveInternships() {
       <div class="alert alert-info"><span class="alert-icon">ℹ️</span>
         <div>Each internship must meet: software/IT company, P@SHA/PSEB/SECP registered, CMMI Level 2+, 8+ weeks duration, on-site only.</div>
       </div>
-      ${!internships.length?`<div class="empty-state card"><div class="icon">📌</div><p>No internship posts yet.</p></div>`:''}
-      ${internships.map(i=>{
-        const issues = i.eligibilityIssues || [];
-        const ok = (issues.length === 0);
-        const issuesEncoded = encodeURIComponent(JSON.stringify(issues));
-        return `<div class="internship-card" data-intern-id="${i.id}" data-issues="${issuesEncoded}" style="flex-direction:column;align-items:stretch">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px">
-            <div>
-              <div class="title">${i.title}
-                ${i.riphahApproved?'<span class="chip-ok">✓ Approved</span>':i.status==='closed'&&i.rejectionNote?'<span style="color:var(--red);font-size:11px">✗ Rejected</span>':'<span class="chip-warn">⏳ Pending Approval</span>'}
-              </div>
-              <div class="company-name">${i.company} — ${i.city}</div>
-              <div class="meta">
-                <span>⏰ Deadline: ${i.deadline ? new Date(i.deadline).toLocaleDateString('en-GB', { day:'numeric', month:'short', year:'numeric' }) : ''}</span>
-                <span>⏳ ${i.durationWeeks ? i.durationWeeks + ' weeks' : 'Not specified'}</span>
-                <span>💰 ${i.stipend}</span>
-                <span>👥 ${i.applicantsCount} applied</span>
-              </div>
-            </div>
-          </div>
-          ${i.description?`<p style="font-size:12px;color:var(--muted);margin-bottom:8px">${i.description}</p>`:''}
-          ${ok?`<div style="margin-bottom:8px"><span class="chip-ok">✓ Meets all Riphah criteria</span></div>`:
-            `<div style="margin-bottom:8px">${issues.map(x=>`<div class="alert alert-danger" style="margin-bottom:6px"><span class="alert-icon">✗</span> ${x}</div>`).join('')}</div>`}
-          ${i.rejectionNote?`<div style="font-size:12px;color:var(--red);margin-bottom:8px">Rejection reason: ${i.rejectionNote}</div>`:''}
-          ${!i.riphahApproved&&i.status==='open'?`
-            <div style="display:flex;gap:10px">
-              <button class="btn btn-success btn-sm" onclick="${ok?`approveInternship(${i.id})`:`openApproveOverrideModal(${i.id})`}">✓ Approve Post</button>
-              <button class="btn btn-danger btn-sm" onclick="openRejectInternshipModal(${i.id})">✗ Reject Post</button>
-            </div>`:''}
-        </div>`;
-      }).join('')}`;
+      <div class="tabs" style="display:flex;gap:4px;border-bottom:1px solid var(--border);margin-bottom:14px;overflow-x:auto">
+        <button class="tab-btn active" type="button" data-tab="pending">Pending (${categories.pending.length})</button>
+        <button class="tab-btn" type="button" data-tab="approved">Approved (${categories.approved.length})</button>
+        <button class="tab-btn" type="button" data-tab="rejected">Rejected (${categories.rejected.length})</button>
+        <button class="tab-btn" type="button" data-tab="closed">Closed (${categories.closed.length})</button>
+      </div>
+      <input id="ai-search" type="search" placeholder="Search by internship title or company..." style="margin-bottom:14px" />
+      ${Object.entries(categories).map(([key, list]) => `
+        <div id="ai-tab-${key}" class="tab-panel${key === 'pending' ? ' active' : ''}">
+          <div id="ai-list-${key}">${renderInternships(list, '')}</div>
+        </div>`).join('')}`;
+    const page = document.getElementById('page-approve-internships');
+    page.querySelectorAll('.tab-btn').forEach(button => button.addEventListener('click', () => {
+      page.querySelectorAll('.tab-btn').forEach(tab => tab.classList.toggle('active', tab === button));
+      page.querySelectorAll('.tab-panel').forEach(panel => panel.classList.toggle('active', panel.id === `ai-tab-${button.dataset.tab}`));
+    }));
+    document.getElementById('ai-search').addEventListener('input', event => {
+      Object.entries(categories).forEach(([key, list]) => {
+        document.getElementById(`ai-list-${key}`).innerHTML = renderInternships(list, event.target.value);
+      });
+    });
   } catch(e) { showPageError(document.getElementById('page-approve-internships'), e.message); }
 }
 
