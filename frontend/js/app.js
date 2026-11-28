@@ -7,7 +7,7 @@ function badge(status) {
     student_confirmed:'Confirmed', university_approved:'Uni Approved',
     sysadmin_approved:'Approved',
     completed:'Completed', pending:'Pending', company_accepted:'Offer Received',
-    rejected:'Rejected', closed:'Closed', student_declined:'Declined',
+    rejected:'Rejected', closed:'Closed', student_declined:'Closed - another offer accepted',
     company_rejected:'Not Selected', info:'Info', resolved:'Resolved', approved:'Approved',
   };
   return `<span class="badge badge-${status.toLowerCase().replace(/\s/g,'_')}">${label[status]||status}</span>`;
