@@ -318,9 +318,9 @@ tr:hover td { background: var(--bg); }
 }
 .badge-open, .badge-verified, .badge-accepted, .badge-student_confirmed, .badge-sysadmin_approved,
 .badge-university_approved, .badge-completed { color: var(--green); background: var(--green-lite); }
-.badge-pending, .badge-company_accepted { color: var(--gold); background: var(--gold-lite); }
+.badge-pending, .badge-company_accepted, .badge-company_completed { color: var(--gold); background: var(--gold-lite); }
 .badge-rejected, .badge-closed, .badge-student_declined,
-.badge-company_rejected { color: var(--red); background: var(--red-lite); }
+.badge-company_rejected, .badge-terminated, .badge-withdrawn { color: var(--red); background: var(--red-lite); }
 .badge-info { color: var(--teal); background: var(--teal-lite); }
 
 /* ── INTERNSHIP CARD ─────────────────────────────────────────── */
