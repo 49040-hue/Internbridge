@@ -89,7 +89,12 @@ function sortInternshipsByMatchAndNewest(internships) {
 
 async function initSearchPage() {
   try {
-    let [internships, profile] = await Promise.all([api.getInternships({}, authToken), api.getProfile(authToken)]);
+    let [internships, profile, applications] = await Promise.all([
+      api.getInternships({}, authToken),
+      api.getProfile(authToken),
+      api.getMyApplications(authToken),
+    ]);
+    setSearchApplicationState(applications);
     // only include internships from admin-approved companies for students
     internships = (internships || []).filter(i => _isCompanyApproved(i));
     // STEP 1 — Fetch student free time
@@ -119,6 +124,12 @@ async function initSearchPage() {
   } catch(e) { showPageError(document.getElementById('page-search'), e.message); }
 }
 
+function setSearchApplicationState(applications) {
+  const studentApplications = applications || [];
+  window._studentAppliedInternshipIds = new Set(studentApplications.map(application => String(application.internshipId)));
+  window._studentHasConfirmedInternship = studentApplications.some(application => isStudentActiveIntern(application.status));
+}
+
 function renderSearchPage(internships, profile) {
   window._searchProfile = profile || null;
   const issues = profile ? (profile.creditHours < 60 || profile.cgpa < 2.0 || !profile.electiveCourse) : false;
@@ -146,7 +157,17 @@ function renderSearchPage(internships, profile) {
 
 function renderInternshipCards(list, profile) {
   if (!list.length) return `<div class="empty-state"><div class="icon">🔍</div><p>No internships found.</p></div>`;
-  return list.map(i => `
+  return list.map(i => {
+    const alreadyApplied = window._studentAppliedInternshipIds && window._studentAppliedInternshipIds.has(String(i.id));
+    const hasConfirmedInternship = window._studentHasConfirmedInternship;
+    const applyButton = alreadyApplied
+      ? `<button class="btn btn-outline btn-sm" disabled>Applied ✓</button>`
+      : hasConfirmedInternship
+        ? `<div><button class="btn btn-primary btn-sm" disabled>Apply Now</button><div style="font-size:11px;color:var(--muted);margin-top:4px">You have already confirmed an internship.</div></div>`
+        : ((profile && (profile.verificationStatus === 'approved' || profile.accountStatus === 'verified')) || (typeof profile === 'undefined'))
+          ? `<button class="btn btn-primary btn-sm" onclick="applyForInternship(${i.id})">Apply Now</button>`
+          : `<button class="btn btn-primary btn-sm" disabled title="Your account must be verified by the university to apply">Apply (verify account)</button>`;
+    return `
     <div class="internship-card">
       <div>
         <div class="title">${i.title} <span class="chip-ok">✓ Riphah Approved</span></div>
@@ -170,11 +191,10 @@ function renderInternshipCards(list, profile) {
       </div>
       <div class="actions">
         ${badge(i.status)}
-        ${((profile && (profile.verificationStatus === 'approved' || profile.accountStatus === 'verified')) || (typeof profile === 'undefined'))
-          ? `<button class="btn btn-primary btn-sm" onclick="applyForInternship(${i.id})">Apply Now</button>`
-          : `<button class="btn btn-primary btn-sm" disabled title="Your account must be verified by the university to apply">Apply (verify account)</button>`}
+        ${applyButton}
       </div>
-    </div>`).join('');
+    </div>`;
+  }).join('');
 }
 
 function filterInternships() {
@@ -193,7 +213,12 @@ async function applyForInternship(id) {
     showToast('Application submitted successfully!', 'success');
     // refresh only approved internships for students
     const previousScores = new Map((window._allInternships || []).map(i => [String(i.id), i.matchScore]));
-    const refreshedInternships = (await api.getInternships({}, authToken) || [])
+    const [internships, applications] = await Promise.all([
+      api.getInternships({}, authToken),
+      api.getMyApplications(authToken),
+    ]);
+    setSearchApplicationState(applications);
+    const refreshedInternships = (internships || [])
       .filter(i => _isCompanyApproved(i))
       .map(i => ({ ...i, matchScore: previousScores.get(String(i.id)) ?? null }));
     window._allInternships = sortInternshipsByMatchAndNewest(refreshedInternships);
@@ -239,7 +264,7 @@ async function initDecisionsPage() {
       ${!offers.length ? `<div class="empty-state card"><div class="icon">🎯</div>
         <p>No pending offers right now. Offers will appear here once a company accepts your application.</p></div>` :
       `<div class="alert alert-warning"><span class="alert-icon">⚠️</span>
-        <div><strong>Important:</strong> Confirming one offer will automatically decline all other accepted offers. This action cannot be undone.</div>
+        <div><strong>Important:</strong> Confirming one offer will automatically close all your other pending applications and accepted offers. This action cannot be undone.</div>
       </div>
       ${offers.map(a=>`
         <div class="decision-card has-offer">
@@ -260,7 +285,7 @@ async function initDecisionsPage() {
 
 async function decideOffer(appId, decision) {
   const msg = decision==='confirm'
-    ? 'Confirm this internship? All other offers will be automatically declined.'
+    ? 'Confirm this internship? All other pending applications and accepted offers will be closed.'
     : 'Decline this offer?';
   if (!confirm(msg)) return;
   try {
