@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS users (
   certFileId INT UNSIGNED,
   status VARCHAR(32),
   transcriptDoc LONGTEXT,
+  cvDoc LONGTEXT,
   enrollmentDoc LONGTEXT,
   failed_attempts INT NOT NULL DEFAULT 0,
   locked_until DATETIME NULL,
