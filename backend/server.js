@@ -28,6 +28,7 @@ async function ensureStartupSchema() {
     ['transcriptFileId', 'INT UNSIGNED NULL'],
     ['cvFileId', 'INT UNSIGNED NULL'],
     ['transcriptDoc', 'LONGTEXT NULL'],
+    ['cvDoc', 'LONGTEXT NULL'],
     ['rejectionReason', 'TEXT NULL'],
     ['accountStatus', 'VARCHAR(32) NULL'],
     ['failed_attempts', 'INT NOT NULL DEFAULT 0'],
