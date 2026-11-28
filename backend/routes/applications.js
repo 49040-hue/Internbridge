@@ -260,6 +260,15 @@ router.patch('/:id', authMiddleware, requireRole('company'), async (req, res) =>
     }
     const [internRows] = await db.execute('SELECT id FROM internships WHERE companyId = ? AND id = ? LIMIT 1', [req.user.id, app.internshipId]);
     if (!internRows.length) return res.status(403).json({ error: 'This application is not for your internship.' });
+    if (status === 'company_accepted') {
+      const [confirmedRows] = await db.execute(
+        "SELECT id FROM applications WHERE studentId = ? AND status IN ('student_confirmed', 'sysadmin_approved') LIMIT 1",
+        [app.studentId]
+      );
+      if (confirmedRows.length) {
+        return res.status(400).json({ error: 'This student has already confirmed another internship.' });
+      }
+    }
     await db.execute('UPDATE applications SET status = ?, companyFeedback = ? WHERE id = ?', [status, feedback || null, app.id]);
     console.log(`Application for "${app.internshipTitle}" ${status} by ${req.user.name}`);
 
@@ -352,8 +361,30 @@ router.patch('/:id/student-decision', authMiddleware, requireRole('student'), as
     if (!app) return res.status(404).json({ error: 'Application not found.' });
     if (app.status !== 'company_accepted') return res.status(400).json({ error: 'You can only decide on offers that a company has accepted.' });
     if (decision === 'confirm') {
+      const [confirmedRows] = await db.execute(
+        "SELECT id FROM applications WHERE studentId = ? AND id != ? AND status IN ('student_confirmed', 'sysadmin_approved') LIMIT 1",
+        [req.user.id, app.id]
+      );
+      if (confirmedRows.length) return res.status(400).json({ error: 'You have already confirmed an internship.' });
+
+      const [otherApplications] = await db.execute(
+        "SELECT id, companyId, internshipTitle FROM applications WHERE studentId = ? AND id != ? AND status IN ('pending', 'company_accepted')",
+        [req.user.id, app.id]
+      );
       await db.execute("UPDATE applications SET status = 'student_confirmed' WHERE id = ?", [app.id]);
-      await db.execute("UPDATE applications SET status = 'student_declined' WHERE studentId = ? AND id != ? AND status = 'company_accepted'", [req.user.id, app.id]);
+      await db.execute(
+        "UPDATE applications SET status = 'student_declined' WHERE studentId = ? AND id != ? AND status IN ('pending', 'company_accepted')",
+        [req.user.id, app.id]
+      );
+      const { createNotification } = require('./notifications');
+      for (const other of otherApplications) {
+        await createNotification(
+          other.companyId,
+          'Application Closed',
+          `${req.user.name} accepted another offer. The application for ${other.internshipTitle} is now closed.`,
+          'info'
+        );
+      }
       console.log(`${req.user.name} confirmed internship at ${app.company}`);
       // Notify sysadmin about student's confirmation
       try {
