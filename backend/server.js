@@ -159,7 +159,8 @@ try {
       const [staleEvaluations] = await db.execute(
         `SELECT id, studentName, company, internshipTitle
          FROM applications
-         WHERE status = 'company_completed' AND completedAt < DATE_SUB(NOW(), INTERVAL 14 DAY)`
+        WHERE status = 'company_completed'
+          AND STR_TO_DATE(LEFT(completedAt, 19), '%Y-%m-%dT%H:%i:%s') < DATE_SUB(NOW(), INTERVAL 14 DAY)`
       );
       const [universityUsers] = await db.execute("SELECT id FROM users WHERE role = 'university'");
       const evaluationReminderTitle = 'Completion Verification Reminder';
