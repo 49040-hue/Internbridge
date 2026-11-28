@@ -6,8 +6,12 @@ const { sendMail } = require('../utils/email');
 const { parseJson } = require('../utils/json');
 
 function fullStudentDetails(student) {
-  const { password, ...safe } = student;
-  return safe;
+  const { password, transcriptDoc, cvDoc, hasTranscriptDoc, hasCvDoc, ...safe } = student;
+  return {
+    ...safe,
+    hasTranscript: !!(student.transcriptFileId || transcriptDoc || hasTranscriptDoc),
+    hasCv: !!(student.cvFileId || cvDoc || hasCvDoc),
+  };
 }
 
 // POST /api/applications — student applies
@@ -121,7 +125,7 @@ router.get('/company', authMiddleware, requireRole('company'), async (req, res) 
     const [apps] = await db.execute(`SELECT * FROM applications WHERE internshipId IN (${myIds.map(() => '?').join(',')})`, myIds);
     const studentIds = [...new Set(apps.map(a => a.studentId))];
     const [students] = studentIds.length
-      ? await db.execute(`SELECT id, name, email, university, cgpa, skills, transcriptFileId FROM users WHERE id IN (${studentIds.map(() => '?').join(',')})`, studentIds)
+      ? await db.execute(`SELECT id, name, email, university, program, semester, electiveCourse, cgpa, skills, transcriptFileId, cvFileId, (transcriptDoc IS NOT NULL AND transcriptDoc <> '') AS hasTranscriptDoc, (cvDoc IS NOT NULL AND cvDoc <> '') AS hasCvDoc FROM users WHERE id IN (${studentIds.map(() => '?').join(',')})`, studentIds)
       : [[]];
     const studentsById = new Map(students.map(s => [s.id, s]));
     const appInternshipIds = [...new Set(apps.map(a => a.internshipId))];
@@ -156,7 +160,7 @@ router.get('/all', authMiddleware, requireRole('university', 'sysadmin'), async 
     const [apps] = await db.execute('SELECT * FROM applications');
     const studentIds = [...new Set(apps.map(a => a.studentId))];
     const [students] = studentIds.length
-      ? await db.execute(`SELECT id, name, email, university, program, semester, cgpa, creditHours, electiveCourse, skills, accountStatus, status FROM users WHERE id IN (${studentIds.map(() => '?').join(',')})`, studentIds)
+      ? await db.execute(`SELECT id, name, email, university, program, semester, cgpa, creditHours, electiveCourse, skills, accountStatus, status, transcriptFileId, cvFileId, (transcriptDoc IS NOT NULL AND transcriptDoc <> '') AS hasTranscriptDoc, (cvDoc IS NOT NULL AND cvDoc <> '') AS hasCvDoc FROM users WHERE id IN (${studentIds.map(() => '?').join(',')})`, studentIds)
       : [[]];
     const studentsById = new Map(students.map(s => [s.id, s]));
     const internshipIds = [...new Set(apps.map(a => a.internshipId))];
@@ -188,12 +192,63 @@ router.get('/all', authMiddleware, requireRole('university', 'sysadmin'), async 
   }
 });
 
+// GET /api/applications/:id/document/:type — return a student's transcript or CV to authorized application participants.
+router.get('/:id/document/:type', authMiddleware, async (req, res) => {
+  const { type } = req.params;
+  if (!['transcript', 'cv'].includes(type)) {
+    return res.status(400).json({ error: 'Document type must be transcript or cv.' });
+  }
+  try {
+    const [appRows] = await db.execute('SELECT id, studentId, companyId FROM applications WHERE id = ? LIMIT 1', [parseInt(req.params.id, 10)]);
+    const application = appRows[0];
+    if (!application) return res.status(404).json({ error: 'Application not found.' });
+
+    const allowed = ['university', 'sysadmin'].includes(req.user.role) ||
+      (req.user.role === 'company' && Number(application.companyId) === Number(req.user.id)) ||
+      (req.user.role === 'student' && Number(application.studentId) === Number(req.user.id));
+    if (!allowed) return res.status(403).json({ error: 'You do not have permission to access this document.' });
+
+    const [studentRows] = await db.execute(
+      'SELECT transcriptFileId, cvFileId, transcriptDoc, cvDoc FROM users WHERE id = ? AND role = ? LIMIT 1',
+      [application.studentId, 'student']
+    );
+    const student = studentRows[0];
+    if (!student) return res.status(404).json({ error: 'Student not found for this application.' });
+
+    const fileId = type === 'transcript' ? student.transcriptFileId : student.cvFileId;
+    if (fileId) {
+      const [fileRows] = await db.execute(
+        'SELECT fileName, fileType, base64 FROM uploadedFiles WHERE id = ? AND ownerId = ? LIMIT 1',
+        [fileId, application.studentId]
+      );
+      const file = fileRows[0];
+      if (!file || !file.base64) return res.status(404).json({ error: `Student ${type} file was not found.` });
+      return res.json({ fileName: file.fileName, fileType: file.fileType, base64: file.base64 });
+    }
+
+    const document = type === 'transcript' ? student.transcriptDoc : student.cvDoc;
+    if (!document) return res.status(404).json({ error: `Student has not uploaded a ${type === 'cv' ? 'CV' : 'transcript'}.` });
+    const dataUrlMatch = String(document).match(/^data:([^;,]+);base64,([\s\S]*)$/);
+    return res.json({
+      fileName: `${type}.pdf`,
+      fileType: dataUrlMatch ? dataUrlMatch[1] : 'application/octet-stream',
+      base64: dataUrlMatch ? dataUrlMatch[2] : document,
+    });
+  } catch (err) {
+    console.error('Get application document error:', err);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
+});
+
 // PATCH /api/applications/:id — company accepts/rejects
 // Companies can update applications using path parameters and the JSON request body; it returns the updated result or a validation/error response. The route keeps updates subject to its authorization and workflow checks.
 router.patch('/:id', authMiddleware, requireRole('company'), async (req, res) => {
-  const { status, feedback } = req.body;
+  const { status } = req.body;
+  const feedback = typeof req.body.feedback === 'string' ? req.body.feedback.trim() : '';
   if (!['company_accepted', 'company_rejected'].includes(status))
     return res.status(400).json({ error: 'Status must be company_accepted or company_rejected.' });
+  if (status === 'company_rejected' && !feedback)
+    return res.status(400).json({ error: 'Please provide a reason for rejecting this application.' });
   try {
     const [appRows] = await db.execute('SELECT * FROM applications WHERE id = ? LIMIT 1', [parseInt(req.params.id)]);
     const app = appRows[0];
