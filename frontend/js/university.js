@@ -500,35 +500,110 @@ async function reviewSelfFound(id, status, note) {
 // ── ALL APPLICATIONS ─────────────────────────────────────────────
 async function initAllApplications() {
   try {
-    const apps = await api.getAllApplications();
-    document.getElementById('page-all-applications').innerHTML = `
+    const apps = (await api.getAllApplications()).slice().sort((a, b) => Number(b.id) - Number(a.id));
+    const companies = [...new Set(apps.map(a => a.companyDetails?.name || a.company).filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b));
+    const page = document.getElementById('page-all-applications');
+    page.innerHTML = `
       <div class="page-header"><div>
         <div class="page-title">All Applications</div>
         <div class="page-subtitle">Monitor all applications and give final university approval for confirmed internships</div>
       </div></div>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px">
+        <input id="aa-search" type="search" placeholder="Search student, email, internship or company..." aria-label="Search applications"
+          style="flex:2 1 280px;min-width:220px;height:40px;background:var(--bg);border:1.5px solid var(--border);border-radius:8px;padding:9px 12px;color:var(--text);font-size:14px;font-family:'Inter',sans-serif" />
+        <select id="aa-status" aria-label="Filter by status"
+          style="flex:1 1 170px;min-width:150px;height:40px;background:var(--bg);border:1.5px solid var(--border);border-radius:8px;padding:9px 12px;color:var(--text);font-size:14px;font-family:'Inter',sans-serif">
+          <option value="">All statuses</option>
+          <option value="pending">Pending</option>
+          <option value="company_accepted">Offer Received</option>
+          <option value="student_confirmed">Confirmed</option>
+          <option value="sysadmin_approved">Approved</option>
+          <option value="student_declined">Declined</option>
+          <option value="company_rejected">Rejected</option>
+          <option value="completed">Completed</option>
+        </select>
+        <select id="aa-company" aria-label="Filter by company"
+          style="flex:1 1 180px;min-width:160px;height:40px;background:var(--bg);border:1.5px solid var(--border);border-radius:8px;padding:9px 12px;color:var(--text);font-size:14px;font-family:'Inter',sans-serif">
+          <option value="">All companies</option>
+        </select>
+      </div>
+      <div id="aa-count" class="text-muted" style="font-size:12px;margin-bottom:8px"></div>
       <div class="card"><div class="table-wrap"><table>
         <thead><tr><th>Student</th><th>Internship</th><th>Company</th><th>Applied</th><th>Status</th><th>University Approval</th><th>Action</th></tr></thead>
-        <tbody>${!apps.length?`<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:40px">No applications yet.</td></tr>`:
-          apps.map(a=>{
-            const email = (a.studentDetails && a.studentDetails.email) || '';
-            const program = (a.studentDetails && a.studentDetails.program) || '';
-            const approved = !!a.sysadminApproved || a.status === 'sysadmin_approved';
-            return `<tr>
-            <td><a style="color:var(--teal);cursor:pointer;font-weight:600" onclick="viewStudentDetails(${a.studentId})">${a.studentName}</a>
-              <div style="font-size:12px;color:var(--muted)">${email}${program ? ' · ' + program : ''}</div>
-            </td>
-            <td>${a.internshipTitle}</td>
-            <td>${a.company}</td>
-            <td>${a.appliedAt}</td>
-            <td>${badge(a.status)}</td>
-            <td>${approved?'<span class="text-green font-bold">✓ Approved</span>':'<span class="text-muted">—</span>'}</td>
-            <td>${a.status==='student_confirmed'&&!approved?
-              `<button class="btn btn-success btn-sm" onclick="universityApprove(${a.id})">Final Approve</button>`:'—'}
-            </td>
-          </tr>`;
-          }).join('')}
-        </tbody>
-      </table></div></div>`;
+        <tbody id="aa-rows"></tbody>
+      </table></div></div>
+      <div id="aa-pagination" style="display:none;align-items:center;justify-content:flex-end;gap:12px;margin-top:12px">
+        <button id="aa-previous" class="btn btn-outline btn-sm" type="button">Previous</button>
+        <span id="aa-page-label" class="text-muted" style="font-size:12px"></span>
+        <button id="aa-next" class="btn btn-outline btn-sm" type="button">Next</button>
+      </div>`;
+
+    const companySelect = document.getElementById('aa-company');
+    companies.forEach(company => {
+      const option = document.createElement('option');
+      option.value = company;
+      option.textContent = company;
+      companySelect.appendChild(option);
+    });
+
+    const pageSize = 25;
+    let currentPage = 1;
+    const renderRows = () => {
+      const query = document.getElementById('aa-search').value.trim().toLowerCase();
+      const selectedStatus = document.getElementById('aa-status').value;
+      const selectedCompany = document.getElementById('aa-company').value;
+      const filtered = apps.filter(a => {
+        const studentName = a.studentDetails?.name || a.studentName || '';
+        const studentEmail = a.studentDetails?.email || '';
+        const internshipTitle = a.internshipDetails?.title || a.internshipTitle || '';
+        const company = a.companyDetails?.name || a.company || '';
+        const searchable = `${studentName} ${studentEmail} ${internshipTitle} ${company}`.toLowerCase();
+        const statusMatches = !selectedStatus
+          || (selectedStatus === 'completed' ? ['completed', 'company_completed'].includes(a.status) : a.status === selectedStatus);
+        return searchable.includes(query) && statusMatches && (!selectedCompany || company === selectedCompany);
+      });
+      const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+      currentPage = Math.min(currentPage, pageCount);
+      const start = (currentPage - 1) * pageSize;
+      const visible = filtered.slice(start, start + pageSize);
+      document.getElementById('aa-count').textContent = `${filtered.length} applications found`;
+      document.getElementById('aa-rows').innerHTML = visible.length ? visible.map(a => {
+        const studentName = a.studentDetails?.name || a.studentName || '';
+        const email = a.studentDetails?.email || '';
+        const program = a.studentDetails?.program || '';
+        const internshipTitle = a.internshipDetails?.title || a.internshipTitle || '';
+        const company = a.companyDetails?.name || a.company || '';
+        const appliedDate = String(a.appliedAt || '').slice(0, 10);
+        const approved = !!a.sysadminApproved || a.status === 'sysadmin_approved';
+        return `<tr>
+          <td><a style="color:var(--teal);cursor:pointer;font-weight:600" onclick="viewStudentDetails(${a.studentId})">${studentName}</a>
+            <div style="font-size:12px;color:var(--muted)">${email}${program ? ' · ' + program : ''}</div>
+          </td>
+          <td>${internshipTitle}</td>
+          <td>${company}</td>
+          <td style="white-space:nowrap;min-width:110px">${appliedDate}</td>
+          <td>${badge(a.status)}</td>
+          <td>${approved?'<span class="text-green font-bold">✓ Approved</span>':'<span class="text-muted">—</span>'}</td>
+          <td>${a.status==='student_confirmed'&&!approved?
+            `<button class="btn btn-success btn-sm" onclick="universityApprove(${a.id})">Final Approve</button>`:'—'}
+          </td>
+        </tr>`;
+      }).join('') : '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:40px">No applications match your search.</td></tr>';
+
+      const pagination = document.getElementById('aa-pagination');
+      pagination.style.display = pageCount > 1 ? 'flex' : 'none';
+      document.getElementById('aa-page-label').textContent = `Page ${currentPage} of ${pageCount}`;
+      document.getElementById('aa-previous').disabled = currentPage <= 1;
+      document.getElementById('aa-next').disabled = currentPage >= pageCount;
+    };
+
+    document.getElementById('aa-search').addEventListener('input', () => { currentPage = 1; renderRows(); });
+    document.getElementById('aa-status').addEventListener('change', () => { currentPage = 1; renderRows(); });
+    document.getElementById('aa-company').addEventListener('change', () => { currentPage = 1; renderRows(); });
+    document.getElementById('aa-previous').addEventListener('click', () => { currentPage -= 1; renderRows(); });
+    document.getElementById('aa-next').addEventListener('click', () => { currentPage += 1; renderRows(); });
+    renderRows();
   } catch(e) { showPageError(document.getElementById('page-all-applications'), e.message); }
 }
 
